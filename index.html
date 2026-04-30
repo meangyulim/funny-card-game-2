@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>예수천국 맞추기 게임!!</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        /* 100dvh를 사용하여 모바일 브라우저 주소창을 제외한 순수 화면 크기에 맞춤 */
+        body {
+            height: 100dvh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 카드 3D 뒤집기 효과 */
+        .perspective-1000 { perspective: 1000px; }
+        .transform-style-3d { transform-style: preserve-3d; }
+        .backface-hidden {
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+        }
+        .rotate-y-180 { transform: rotateY(180deg); }
+        
+        .card-inner {
+            transition: transform 0.5s cubic-bezier(0.4, 0.2, 0.2, 1);
+        }
+        
+        .card.flipped .card-inner {
+            transform: rotateY(180deg);
+        }
+
+        /* 매칭 성공 시 효과 */
+        .card.matched {
+            opacity: 0.5;
+            transform: scale(0.92);
+            transition: all 0.3s ease;
+        }
+
+        /* 매칭 실패 시 흔들림 효과 */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-5px) rotate(-2deg); }
+            40%, 80% { transform: translateX(5px) rotate(2deg); }
+        }
+        
+        /* 흔들림 애니메이션을 카드의 바깥 래퍼에 적용 (뒤집힘 유지) */
+        .card.shake {
+            animation: shake 0.4s ease-in-out;
+        }
+        
+        /* 흔들릴 때 사진 가장자리에 붉은색 경고 테두리 효과 추가 */
+        .card.shake .card-front {
+            box-shadow: inset 0 0 0 5px rgba(239, 68, 68, 0.7);
+        }
+
+        .card-front {
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+        }
+
+        /* 콤보 강조 애니메이션 */
+        @keyframes pop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.3); color: #ef4444; }
+            100% { transform: scale(1); }
+        }
+        .combo-pop {
+            animation: pop 0.3s ease-out;
+        }
+
+        /* 스크롤바 숨기기 (랭킹 모달용) */
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans flex flex-col w-full relative">
+
+    <header class="bg-white shadow-sm py-2 px-4 text-center z-10 shrink-0">
+        <div class="flex justify-between items-center max-w-4xl mx-auto mb-1">
+            <h1 class="text-xl md:text-2xl font-black text-gray-800 tracking-tight">🤯 예수천국 메모리</h1>
+            <button id="show-leaderboard-btn" class="bg-yellow-400 hover:bg-yellow-500 active:bg-yellow-600 text-yellow-900 font-bold py-1 px-3 rounded-full text-sm shadow-sm transition flex items-center gap-1">
+                🏆 랭킹
+            </button>
+        </div>
+        <div class="flex justify-between items-center max-w-4xl mx-auto text-xs md:text-sm font-bold text-gray-600 px-1">
+            <div class="flex flex-col items-start w-20">
+                <p>⏱ <span id="timer" class="text-gray-800 text-base">0.0</span>s</p>
+                <p>🔥 콤보: <span id="combo" class="text-orange-500 text-base">0</span></p>
+            </div>
+            <div class="flex flex-col items-center flex-1">
+                <button id="restart-btn" class="bg-gray-200 hover:bg-gray-300 active:bg-gray-400 text-gray-700 py-1 px-4 rounded-full transition duration-150 shadow-sm font-bold">
+                    새 게임
+                </button>
+            </div>
+            <div class="flex flex-col items-end w-20">
+                <p>시도: <span id="moves" class="text-blue-600 text-base">0</span></p>
+                <p>점수: <span id="score" class="text-green-600 text-base">0</span></p>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 flex justify-center items-center p-2 md:p-4 overflow-hidden">
+        <div id="game-board" class="grid grid-cols-4 grid-rows-5 md:grid-cols-5 md:grid-rows-4 gap-1.5 md:gap-3 w-full h-full max-w-4xl mx-auto">
+            </div>
+    </main>
+
+    <div id="win-modal" class="fixed inset-0 bg-black bg-opacity-80 hidden flex justify-center items-center z-50">
+        <div class="bg-white rounded-2xl p-6 max-w-sm w-[90%] text-center transform scale-95 transition-transform duration-300 shadow-2xl border-4 border-yellow-400 relative">
+            <h2 class="text-3xl font-black text-gray-800 mb-2">🎉 클리어! 🎉</h2>
+            <div class="text-5xl my-3" id="grade-emoji">🏆</div>
+            
+            <div class="bg-gray-50 rounded-lg p-3 mb-4 shadow-inner text-left text-gray-700 space-y-1.5 font-bold text-sm">
+                <p class="flex justify-between"><span>최종 점수:</span> <span id="final-score" class="text-green-600 text-lg"></span></p>
+                <p class="flex justify-between"><span>클리어 타임:</span> <span id="final-time" class="text-gray-900"></span></p>
+                <p class="flex justify-between"><span>총 시도 횟수:</span> <span id="final-moves" class="text-blue-600"></span></p>
+                <p class="flex justify-between border-t border-gray-200 pt-1.5 mt-1.5 items-center">
+                    <span>최종 등급:</span> <span id="final-grade" class="text-2xl text-red-500 font-black"></span>
+                </p>
+            </div>
+
+            <div id="ranking-submit-section" class="mb-4 bg-yellow-50 p-3 rounded-lg border border-yellow-200">
+                <p class="text-xs text-yellow-800 mb-2 font-bold">명예의 전당에 점수를 등록하세요!</p>
+                <div class="flex gap-2">
+                    <input type="text" id="player-name" maxlength="8" placeholder="이름 (8자 이내)" class="flex-1 border-2 border-yellow-300 rounded-lg px-2 py-1.5 text-sm font-bold focus:outline-none focus:border-yellow-500">
+                    <button id="submit-score-btn" class="bg-yellow-400 hover:bg-yellow-500 text-yellow-900 font-black px-3 py-1.5 rounded-lg shadow-sm whitespace-nowrap">
+                        등록!
+                    </button>
+                </div>
+                <p id="submit-msg" class="text-sm font-bold mt-2 hidden"></p>
+            </div>
+
+            <button id="play-again-btn" class="w-full bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-black py-3 px-4 rounded-xl shadow-lg transition duration-200">
+                다시 도전하기!
+            </button>
+        </div>
+    </div>
+
+    <div id="leaderboard-modal" class="fixed inset-0 bg-black bg-opacity-80 hidden flex justify-center items-center z-[60]">
+        <div class="bg-slate-800 text-white rounded-2xl p-1 max-w-sm w-[90%] text-center transform scale-95 transition-transform duration-300 shadow-2xl relative border-4 border-slate-600">
+            <div class="bg-slate-900 rounded-xl p-5">
+                <h2 class="text-2xl font-black text-yellow-400 mb-4 tracking-wider flex items-center justify-center gap-2">
+                    👑 명예의 전당 👑
+                </h2>
+                
+                <div class="bg-slate-800 rounded-lg h-64 overflow-y-auto hide-scrollbar mb-4 border border-slate-700 p-2 shadow-inner">
+                    <ul id="leaderboard-list" class="space-y-2 text-left">
+                        <li class="text-center text-slate-400 py-4 text-sm font-bold">
+                            데이터를 불러오는 중입니다...
+                        </li>
+                    </ul>
+                </div>
+
+                <button id="close-leaderboard-btn" class="w-full bg-slate-700 hover:bg-slate-600 active:bg-slate-500 text-white font-black py-2.5 px-4 rounded-xl shadow transition duration-200">
+                    닫기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // Firebase 및 랭킹 시스템 초기화
+        // ==========================================
+        let db, auth, currentUser;
+        
+        const leaderboardList = document.getElementById('leaderboard-list');
+        const submitMsg = document.getElementById('submit-msg');
+        let globalRankings = []; 
+
+        // 🌟 민규님이 생성하신 고유 Firebase 설정 값입니다!
+        const firebaseConfig = {
+            apiKey: "AIzaSyCSMZ5951tEaOJcNILAfAA0K065gULK5dk",
+            authDomain: "jesus-card-game.firebaseapp.com",
+            projectId: "jesus-card-game",
+            storageBucket: "jesus-card-game.firebasestorage.app",
+            messagingSenderId: "1028701021133",
+            appId: "1:1028701021133:web:3345a6268be0290f9b1a84",
+            measurementId: "G-LYE3BVGD6D"
+        };
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+
+            // 익명 로그인 수행 (누구나 랭킹 등록 가능하게)
+            signInAnonymously(auth).catch((error) => {
+                console.error("인증 실패:", error);
+                leaderboardList.innerHTML = `<li class="text-center text-red-400 py-4 text-sm font-bold">서버 연결에 실패했습니다.</li>`;
+            });
+
+            onAuthStateChanged(auth, (user) => {
+                currentUser = user;
+                if (user) {
+                    fetchRankings();
+                }
+            });
+        } catch (e) {
+            console.error("Firebase 로드 오류:", e);
+        }
+
+        // 실시간 랭킹 데이터 가져오기
+        function fetchRankings() {
+            if (!currentUser || !db) return;
+            
+            // 데이터베이스 저장 경로: 'rankings'
+            const rankingsRef = collection(db, 'rankings');
+            
+            onSnapshot(rankingsRef, (snapshot) => {
+                const fetched = [];
+                snapshot.forEach(doc => fetched.push(doc.data()));
+                
+                // 점수 내림차순 -> 점수가 같으면 시간 오름차순(빠른사람) 정렬
+                fetched.sort((a, b) => {
+                    if (b.score !== a.score) return b.score - a.score;
+                    return a.time - b.time;
+                });
+                
+                globalRankings = fetched.slice(0, 50); // 상위 50명만 표시
+                renderLeaderboard();
+            }, (error) => {
+                console.error("랭킹 동기화 실패:", error);
+            });
+        }
+
+        // 랭킹 리스트 그리기
+        function renderLeaderboard() {
+            if (globalRankings.length === 0) {
+                leaderboardList.innerHTML = `<li class="text-center text-slate-400 py-8 text-sm font-bold">아직 등록된 랭킹이 없습니다.<br>첫 번째 랭커가 되어보세요!</li>`;
+                return;
+            }
+
+            leaderboardList.innerHTML = '';
+            globalRankings.forEach((rank, index) => {
+                const li = document.createElement('li');
+                li.className = "flex justify-between items-center p-2 rounded-md bg-slate-700 mb-1 border border-slate-600";
+                
+                let medal = `${index + 1}위`;
+                let nameStyle = "text-slate-200 font-bold text-sm";
+                
+                if (index === 0) { medal = "🥇"; nameStyle = "text-yellow-400 font-black text-base"; li.classList.replace('bg-slate-700', 'bg-slate-800'); li.style.borderColor = "#facc15"; }
+                else if (index === 1) { medal = "🥈"; nameStyle = "text-slate-300 font-bold text-base"; li.classList.replace('bg-slate-700', 'bg-slate-800'); }
+                else if (index === 2) { medal = "🥉"; nameStyle = "text-amber-600 font-bold text-base"; li.classList.replace('bg-slate-700', 'bg-slate-800'); }
+
+                li.innerHTML = `
+                    <div class="flex items-center gap-2 overflow-hidden">
+                        <span class="font-black text-slate-400 w-6 text-center">${medal}</span>
+                        <span class="${nameStyle} truncate max-w-[100px]">${sanitize(rank.name)}</span>
+                    </div>
+                    <div class="flex flex-col items-end leading-tight">
+                        <span class="text-green-400 font-black tracking-tight">${rank.score}점</span>
+                        <span class="text-slate-400 text-[10px]">${rank.time.toFixed(1)}초</span>
+                    </div>
+                `;
+                leaderboardList.appendChild(li);
+            });
+        }
+
+        // XSS 해킹 방지용 함수
+        function sanitize(str) {
+            const temp = document.createElement('div');
+            temp.textContent = str;
+            return temp.innerHTML;
+        }
+
+        // 점수 제출 버튼 클릭 시 작동하는 기능
+        document.getElementById('submit-score-btn').addEventListener('click', async () => {
+            const nameInput = document.getElementById('player-name');
+            const name = nameInput.value.trim() || "익명";
+            const finalScore = score;
+            const finalTime = parseFloat(document.getElementById('timer').innerText);
+            
+            submitMsg.classList.remove('hidden', 'text-green-600', 'text-red-600');
+            submitMsg.innerText = "등록 중...";
+            
+            if (!currentUser || !db) {
+                submitMsg.innerText = "서버에 연결되지 않았습니다.";
+                submitMsg.classList.add('text-red-600');
+                return;
+            }
+
+            try {
+                const rankingsRef = collection(db, 'rankings');
+                // 파이어베이스에 점수 저장!
+                await addDoc(rankingsRef, {
+                    name: name,
+                    score: finalScore,
+                    time: finalTime,
+                    timestamp: Date.now()
+                });
+                
+                document.getElementById('ranking-submit-section').classList.add('opacity-50', 'pointer-events-none');
+                submitMsg.innerText = "등록 완료! 명예의 전당을 확인하세요.";
+                submitMsg.classList.add('text-green-600');
+            } catch (error) {
+                console.error("점수 등록 에러:", error);
+                submitMsg.innerText = "등록에 실패했습니다. 다시 시도해주세요.";
+                submitMsg.classList.add('text-red-600');
+            }
+        });
+
+        // 랭킹 모달창 열고 닫기 버튼 설정
+        const leaderboardModal = document.getElementById('leaderboard-modal');
+        document.getElementById('show-leaderboard-btn').addEventListener('click', () => {
+            leaderboardModal.classList.remove('hidden');
+            setTimeout(() => { leaderboardModal.children[0].classList.replace('scale-95', 'scale-100'); }, 10);
+        });
+        document.getElementById('close-leaderboard-btn').addEventListener('click', () => {
+            leaderboardModal.children[0].classList.replace('scale-100', 'scale-95');
+            setTimeout(() => { leaderboardModal.classList.add('hidden'); }, 300);
+        });
+
+
+        // ==========================================
+        // 카드 게임 로직
+        // ==========================================
+        const imageFiles = [
+            '1.jpeg', '2.jpeg', '3.jpeg', '4.jpeg', '5.jpeg',
+            '6.jpeg', '7.jpeg', '8.jpeg', '9.jpeg', '10.jpeg'
+        ];
+
+        const gameBoard = document.getElementById('game-board');
+        const movesDisplay = document.getElementById('moves');
+        const scoreDisplay = document.getElementById('score');
+        const comboDisplay = document.getElementById('combo');
+        const timerDisplay = document.getElementById('timer');
+        const winModal = document.getElementById('win-modal');
+        
+        let hasFlippedCard = false;
+        let lockBoard = false;
+        let firstCard, secondCard;
+        
+        let moves = 0;
+        let score = 0;
+        let combo = 0;
+        let matchedPairs = 0;
+        const totalPairs = imageFiles.length;
+        
+        let startTime;
+        let timerInterval;
+        let isTimerRunning = false;
+
+        function initGame() {
+            gameBoard.innerHTML = '';
+            moves = 0;
+            score = 0;
+            combo = 0;
+            matchedPairs = 0;
+            isTimerRunning = false;
+            clearInterval(timerInterval);
+            
+            movesDisplay.innerText = moves;
+            scoreDisplay.innerText = score;
+            comboDisplay.innerText = combo;
+            timerDisplay.innerText = "0.0";
+            
+            // 점수 등록 창 초기화
+            document.getElementById('player-name').value = '';
+            document.getElementById('ranking-submit-section').classList.remove('opacity-50', 'pointer-events-none');
+            submitMsg.classList.add('hidden');
+            
+            winModal.classList.add('hidden');
+            winModal.children[0].classList.replace('scale-100', 'scale-95');
+            resetBoard();
+
+            let deck = [...imageFiles, ...imageFiles];
+            deck = deck.sort(() => Math.random() - 0.5);
+
+            deck.forEach((imagePath) => {
+                const card = document.createElement('div');
+                card.classList.add('card', 'perspective-1000', 'cursor-pointer', 'relative', 'w-full', 'h-full');
+                card.dataset.image = imagePath;
+
+                card.innerHTML = `
+                    <div class="card-inner w-full h-full relative transform-style-3d rounded-xl shadow-[0_4px_6px_rgba(0,0,0,0.3)]">
+                        <div class="card-back absolute w-full h-full backface-hidden bg-gradient-to-br from-purple-600 to-indigo-800 rounded-xl flex items-center justify-center border-2 border-white/50">
+                            <span class="text-white text-3xl md:text-5xl font-black opacity-60">?</span>
+                        </div>
+                        <div class="card-front absolute w-full h-full backface-hidden rotate-y-180 rounded-xl bg-white border-2 border-white shadow-inner overflow-hidden" 
+                             style="background-image: url('${imagePath}');">
+                        </div>
+                    </div>
+                `;
+
+                card.addEventListener('click', flipCard);
+                gameBoard.appendChild(card);
+            });
+        }
+
+        function startTimer() {
+            if (isTimerRunning) return;
+            isTimerRunning = true;
+            startTime = Date.now();
+            timerInterval = setInterval(() => {
+                const elapsedTime = (Date.now() - startTime) / 1000;
+                timerDisplay.innerText = elapsedTime.toFixed(1);
+            }, 100);
+        }
+
+        function flipCard() {
+            if (lockBoard) return;
+            if (this === firstCard) return;
+
+            startTimer();
+            this.classList.add('flipped');
+
+            if (!hasFlippedCard) {
+                hasFlippedCard = true;
+                firstCard = this;
+                return;
+            }
+
+            secondCard = this;
+            moves++;
+            movesDisplay.innerText = moves;
+            checkForMatch();
+        }
+
+        function checkForMatch() {
+            let isMatch = firstCard.dataset.image === secondCard.dataset.image;
+
+            if (isMatch) {
+                combo++;
+                const earnedPoints = 100 + (combo * 50); 
+                score += earnedPoints;
+                
+                scoreDisplay.innerText = score;
+                comboDisplay.innerText = combo;
+                
+                comboDisplay.classList.remove('combo-pop');
+                void comboDisplay.offsetWidth;
+                comboDisplay.classList.add('combo-pop');
+
+                disableCards();
+            } else {
+                combo = 0;
+                score = Math.max(0, score - 20);
+                scoreDisplay.innerText = score;
+                comboDisplay.innerText = combo;
+                unflipCards();
+            }
+        }
+
+        function disableCards() {
+            firstCard.removeEventListener('click', flipCard);
+            secondCard.removeEventListener('click', flipCard);
+
+            firstCard.classList.add('matched');
+            secondCard.classList.add('matched');
+
+            matchedPairs++;
+            
+            if (matchedPairs === totalPairs) {
+                clearInterval(timerInterval);
+                setTimeout(gameWin, 500);
+            }
+
+            resetBoard();
+        }
+
+        function unflipCards() {
+            lockBoard = true;
+            firstCard.classList.add('shake');
+            secondCard.classList.add('shake');
+
+            setTimeout(() => {
+                firstCard.classList.remove('flipped', 'shake');
+                secondCard.classList.remove('flipped', 'shake');
+                resetBoard();
+            }, 800);
+        }
+
+        function resetBoard() {
+            [hasFlippedCard, lockBoard] = [false, false];
+            [firstCard, secondCard] = [null, null];
+        }
+
+        function gameWin() {
+            const finalTime = parseFloat(timerDisplay.innerText);
+            let timeBonus = Math.max(0, 3000 - Math.floor(finalTime * 50));
+            score += timeBonus;
+
+            let grade = 'F';
+            let emoji = '😢';
+            if (score >= 3500) { grade = 'S'; emoji = '👑'; }
+            else if (score >= 2500) { grade = 'A'; emoji = '🤩'; }
+            else if (score >= 1500) { grade = 'B'; emoji = '🙂'; }
+            else if (score >= 800)  { grade = 'C'; emoji = '🤔'; }
+
+            document.getElementById('final-score').innerText = score + ' 점';
+            document.getElementById('final-time').innerText = finalTime + ' 초';
+            document.getElementById('final-moves').innerText = moves + ' 번';
+            document.getElementById('final-grade').innerText = grade;
+            document.getElementById('grade-emoji').innerText = emoji;
+
+            winModal.classList.remove('hidden');
+            setTimeout(() => {
+                winModal.children[0].classList.replace('scale-95', 'scale-100');
+            }, 10);
+            
+            shootConfetti();
+        }
+
+        function shootConfetti() {
+            var duration = 3 * 1000;
+            var animationEnd = Date.now() + duration;
+            var defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 100 };
+
+            function randomInRange(min, max) {
+              return Math.random() * (max - min) + min;
+            }
+
+            var interval = setInterval(function() {
+              var timeLeft = animationEnd - Date.now();
+              if (timeLeft <= 0) return clearInterval(interval);
+
+              var particleCount = 50 * (timeLeft / duration);
+              confetti(Object.assign({}, defaults, { particleCount,
+                origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 }
+              }));
+              confetti(Object.assign({}, defaults, { particleCount,
+                origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 }
+              }));
+            }, 250);
+        }
+
+        // 버튼 이벤트 리스너 연결
+        document.getElementById('restart-btn').addEventListener('click', initGame);
+        document.getElementById('play-again-btn').addEventListener('click', initGame);
+
+        // 모바일 새로고침 당김(pull-to-refresh) 방지
+        document.addEventListener('touchmove', function (event) {
+            if (event.scale !== 1) { event.preventDefault(); }
+        }, { passive: false });
+
+        initGame();
+    </script>
+</body>
+</html>
